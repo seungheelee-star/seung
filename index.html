@@ -3024,7 +3024,9 @@ function lbCalc(){
         hc=rec.headcount||0;
         budget=hc*bpp;
       }
-      const carry=(!newQuarter&&prevZan>0)?prevZan:0;
+      // BM챕터는 2026-10 초과분부터 다음 달 예산에서 차감(같은 분기 안에서만)
+      const deductOver=team==='BM챕터'&&mo>='2026-11';
+      const carry=(!newQuarter&&(prevZan>0||deductOver))?prevZan:0;
       const manual=rec.expenses_manual||0;
       const auto=((_lbAuto[team]||{})[mo])||0;
       const used=mo<=LB_LEGACY_COMBINED_UNTIL?Math.max(manual,auto):manual+auto;
