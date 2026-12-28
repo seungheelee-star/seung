@@ -2914,10 +2914,33 @@ async function loadLb(){
   renderLb();
 }
 // 위하고(wihago_shared)의 '리더활동비' 승인 내역을 팀·월별로 합산 (업로드하면 자동 반영)
-const LB_DEPT_MAP_WEB={'사업부':'사업부','사업개발챕터':'사업부','마케팅챕터':'마케팅챕터','크리에이티브챕터':'브랜드디자인챕터','브랜드디자인챕터':'브랜드디자인챕터','PBO':'PBO','HR채용':'PBO','BM챕터':'BM챕터'};
+const LB_DEPT_MAP_WEB={'사업부':'사업부','사업개발챕터':'사업부','마케팅챕터':'마케팅챕터','BX':'마케팅챕터','크리에이티브챕터':'브랜드디자인챕터','브랜드디자인챕터':'브랜드디자인챕터','PBO':'PBO','HR채용':'PBO','BM챕터':'BM챕터'};
 // 이 월(포함) 이전의 expenses_manual 은 로컬 대시보드가 (수동+위하고)를 합쳐 저장한 값이므로 합계로 간주
+const LB_MERGE_FROM='2026-11';
+const LB_DEPT_MERGED_WEB={'사업부':'마케팅챕터','사업개발챕터':'마케팅챕터'};
 const LB_LEGACY_COMBINED_UNTIL='2026-08';
-let _lbAuto={};
+let _lbAuto={}, _lbAutoRows={};
+// 사용액 셀 클릭 → 해당 팀·월의 위하고 결제 상세 내역 팝업
+function lbShowDetail(team,mo){
+  const list=((_lbAutoRows[team]||{})[mo]||[]).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const rec=((_lbData[team]||{})[mo])||{};
+  const total=list.reduce((s,r)=>s+(r.amount||0),0);
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let ov=document.getElementById('lb-detail-ov');
+  if(!ov){ ov=document.createElement('div'); ov.id='lb-detail-ov';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+    ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
+  ov.innerHTML=`<div style="background:#fff;border-radius:12px;max-width:900px;width:100%;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+      <div><div style="font-weight:700;font-size:15px">${esc(team)} · ${esc(mo)} 리더활동비 사용 내역</div>
+      <div style="font-size:12px;color:var(--text2);margin-top:3px">위하고 ${list.length}건 합계 ${fmt(total)}원${rec.expenses_manual?` · 수동입력 ${fmt(rec.expenses_manual)}원${mo<=LB_LEGACY_COMBINED_UNTIL?' (8월까지는 위하고 포함 합계로 저장됨)':''}`:''}</div></div>
+      <button onclick="document.getElementById('lb-detail-ov').remove()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#64748b">✕</button></div>
+    <div style="overflow:auto;padding:0 20px 16px">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:10px">
+      <thead><tr style="background:#f9fafb;position:sticky;top:0">${['결제일','사용자','부서','내용','거래처','금액(원)'].map(h=>`<th style="padding:7px 8px;border-bottom:2px solid var(--border);text-align:${h==='금액(원)'?'right':'left'};white-space:nowrap">${h}</th>`).join('')}</tr></thead>
+      <tbody>${list.length?list.map(r=>`<tr><td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap">${esc(r.date)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap">${esc(r.user_name)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--border)">${esc(r.dept)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--border)">${esc(r.content)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--border)">${esc(r.partner)}</td><td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;font-weight:600">${fmt(r.amount||0)}</td></tr>`).join(''):'<tr><td colspan="6" style="padding:24px;text-align:center;color:var(--text3)">위하고 내역이 없습니다</td></tr>'}</tbody>
+    </table></div></div>`;
+}
 async function loadLbAuto(){
   let rows=[];
   for(let o=0;;o+=1000){
@@ -2930,13 +2953,17 @@ async function loadLbAuto(){
   const ck=r=>[r.user_name,r.dept,r.content,r.category,r.partner,r.month,r.date,r.amount,r.status].join('|');
   const webKeys=new Set(rows.filter(r=>String(r.id).startsWith('wh_')).map(ck));
   rows=rows.filter(r=>!(/^wh\d/.test(String(r.id))&&webKeys.has(ck(r))));
-  _lbAuto={};
+  _lbAuto={}; _lbAutoRows={};
   rows.forEach(r=>{
     if(r.status&&r.status!=='승인') return;
-    const team=LB_DEPT_MAP_WEB[String(r.dept||'').trim()];
     const m=String(r.month||'').match(/(\d{4})\.(\d{2})/);
-    if(!team||!m) return;
+    if(!m) return;
     const mo=`${m[1]}-${m[2]}`;
+    // 2026-11부터 사업부(사업개발챕터)는 마케팅챕터에 통합. 사용자가 아니라 소속 부서와 용도(리더활동비)로만 구분
+    const dept=String(r.dept||'').trim();
+    const team=(mo>=LB_MERGE_FROM&&LB_DEPT_MERGED_WEB[dept])||LB_DEPT_MAP_WEB[dept];
+    if(!team) return;
+    ((_lbAutoRows[team]=_lbAutoRows[team]||{})[mo]=(_lbAutoRows[team][mo]||[])).push(r);
     (_lbAuto[team]=_lbAuto[team]||{})[mo]=((_lbAuto[team]||{})[mo]||0)+(r.amount||0);
   });
 }
@@ -3094,6 +3121,9 @@ function renderLb(){
             oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\\B(?=(\\d{3})+(?!\\d))/g,',')"
             onchange="saveLbCell('${team}','${m}','${rd.edit}',this.value.replace(/,/g,''))"></td>`;
           const neg=rd.key==='zan'&&v<0;
+          if((rd.key==='used'||rd.key==='auto')&&(result[team][m].auto||0)>0){
+            return `<td onclick="lbShowDetail('${team}','${m}')" title="클릭하면 결제 상세 내역" style="${cellStyle};cursor:pointer;text-decoration:underline dotted">${fmt(v)}</td>`;
+          }
           return `<td style="${cellStyle}${neg?';color:#ef4444;font-weight:700':''}">${v||v===0?fmt(v):'—'}</td>`;
         }).join('')}
       </tr>`;
